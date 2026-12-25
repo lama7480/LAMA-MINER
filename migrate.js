@@ -1,17 +1,14 @@
-import fs from 'fs/promises';
-import path from 'path';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
-import { pathToFileURL } from 'url';
 import { pool, withTransaction } from './db.js';
 dotenv.config();
-
+const here = path.dirname(fileURLToPath(import.meta.url));
 export async function runMigrations() {
-  const sql = await fs.readFile(path.resolve('schema.sql'), 'utf8');
-  await withTransaction(async (client) => { await client.query(sql); });
+  const schema = await fs.readFile(path.resolve(here, '../../database/schema.sql'), 'utf8');
+  await withTransaction((client) => client.query(schema));
 }
-
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  runMigrations()
-    .then(async () => { console.log('Schema applied safely.'); await pool.end(); })
-    .catch(async (err) => { console.error(err); await pool.end(); process.exit(1); });
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  runMigrations().then(() => console.log('Database schema applied.')).catch((e) => { console.error(e); process.exitCode = 1; }).finally(() => pool.end());
 }

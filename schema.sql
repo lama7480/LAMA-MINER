@@ -8,7 +8,6 @@ CREATE TABLE IF NOT EXISTS system_settings (
   owner_split_bps INTEGER NOT NULL DEFAULT 5000 CHECK (owner_split_bps >= 0 AND pool_split_bps >= 0 AND owner_split_bps + pool_split_bps = 10000),
   pool_split_bps INTEGER NOT NULL DEFAULT 5000,
   mining_reward_per_hour_sats BIGINT NOT NULL DEFAULT 0 CHECK (mining_reward_per_hour_sats >= 0),
-  max_daily_ad_reward_sats BIGINT NOT NULL DEFAULT 500000 CHECK (max_daily_ad_reward_sats > 0),
   meta_pixel_id VARCHAR(64) NOT NULL DEFAULT '',
   tiktok_pixel_id VARCHAR(64) NOT NULL DEFAULT '',
   ga_measurement_id VARCHAR(64) NOT NULL DEFAULT '',
@@ -108,7 +107,7 @@ CREATE TABLE IF NOT EXISTS user_wallets (
   )),
   btc_address VARCHAR(100) NOT NULL,
   address_type VARCHAR(20) NOT NULL,
-  is_verified BOOLEAN NOT NULL DEFAULT TRUE,
+  is_verified BOOLEAN NOT NULL DEFAULT FALSE,
   is_default BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (user_id, btc_address)
@@ -543,3 +542,6 @@ CREATE TRIGGER trg_immutable_ledger_entries BEFORE UPDATE OR DELETE ON ledger_en
 
 DROP TRIGGER IF EXISTS trg_immutable_platform_revenue ON platform_revenue_ledger;
 CREATE TRIGGER trg_immutable_platform_revenue BEFORE UPDATE OR DELETE ON platform_revenue_ledger FOR EACH ROW EXECUTE FUNCTION prevent_ledger_mutation();
+-- Idempotent safety adjustments for existing installations.
+ALTER TABLE system_settings DROP COLUMN IF EXISTS max_daily_ad_reward_sats;
+ALTER TABLE user_wallets ALTER COLUMN is_verified SET DEFAULT FALSE;

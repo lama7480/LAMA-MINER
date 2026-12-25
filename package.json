@@ -2,14 +2,14 @@
   "name": "lama-miner",
   "version": "2.0.0",
   "type": "module",
-  "main": "server.js",
+  "main": "src/server.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js",
-    "migrate": "node migrate.js",
-    "seed:admin": "node seedAdmin.js",
-    "backup": "node backup.js",
-    "test": "node --test backend.test.js"
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "migrate": "node src/config/migrate.js",
+    "seed:admin": "node scripts/seedAdmin.js",
+    "backup": "node scripts/backup.js",
+    "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
