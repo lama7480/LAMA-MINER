@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: lama-miner
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_ENV
+        value: production
