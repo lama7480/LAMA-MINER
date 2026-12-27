@@ -1,13 +1,21 @@
-import crypto from 'crypto';
+
+import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 
 function getCfg() {
   return {
     baseUrl: (process.env.BTCPAY_URL || '').replace(/\/+$/, ''),
     storeId: process.env.BTCPAY_STORE_ID || '',
-    apiKey: process.env.BTCPAY_API_KEY || '',
-    webhookSecret: process.env.BTCPAY_WEBHOOK_SECRET || ''
+    apiKey: process.env.BTCPAY_API_KEY || ''
   };
+}
+
+function getJwtSecret(secret = process.env.JWT_SECRET) {
+  if (typeof secret !== 'string' || !secret.trim()) {
+    throw new Error('JWT_SECRET_NOT_CONFIGURED');
+  }
+
+  return secret;
 }
 
 export function isBtcPayConfigured() {
@@ -20,25 +28,33 @@ export function verifyBtcPaySignature(
   sigHeader,
   secret = process.env.BTCPAY_WEBHOOK_SECRET
 ) {
-  if (!secret || typeof sigHeader !== 'string' || !sigHeader.startsWith('sha256=')) {
+  if (
+    !secret ||
+    typeof sigHeader !== 'string' ||
+    !sigHeader.startsWith('sha256=') ||
+    !(typeof rawBody === 'string' || Buffer.isBuffer(rawBody))
+  ) {
     return false;
   }
 
   const buf = Buffer.isBuffer(rawBody)
     ? rawBody
-    : Buffer.from(String(rawBody), 'utf8');
+    : Buffer.from(rawBody, 'utf8');
 
-  const exp = crypto.createHmac('sha256', secret).update(buf).digest('hex');
-  const rec = sigHeader.slice(7).trim();
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(buf)
+    .digest();
 
-  if (exp.length !== rec.length || !/^[0-9a-fA-F]+$/.test(rec)) {
+  const receivedHex = sigHeader.slice(7).trim();
+
+  if (!/^[0-9a-fA-F]{64}$/.test(receivedHex)) {
     return false;
   }
 
-  return crypto.timingSafeEqual(
-    Buffer.from(exp, 'hex'),
-    Buffer.from(rec, 'hex')
-  );
+  const received = Buffer.from(receivedHex, 'hex');
+
+  return crypto.timingSafeEqual(expected, received);
 }
 
 async function btcpayReq(method, apiPath, body = null) {
@@ -48,30 +64,69 @@ async function btcpayReq(method, apiPath, body = null) {
     throw new Error('BTCPAY_NOT_CONFIGURED');
   }
 
-  const res = await fetch(`${c.baseUrl}${apiPath}`, {
-    method,
-    headers: {
-      Authorization: `token ${c.apiKey}`,
-      'Content-Type': 'application/json'
-    },
-    body: body ? JSON.stringify(body) : undefined
-  });
+  let base;
 
-  if (!res.ok) {
-    throw new Error(`BTCPay API ${res.status}: ${await res.text()}`);
+  try {
+    base = new URL(c.baseUrl);
+  } catch {
+    throw new Error('INVALID_BTCPAY_URL');
   }
 
-  return res.json();
+  if (!['http:', 'https:'].includes(base.protocol)) {
+    throw new Error('INVALID_BTCPAY_PROTOCOL');
+  }
+
+  const res = await fetch(
+    `${c.baseUrl}${apiPath}`,
+    {
+      method,
+      headers: {
+        Authorization: `token ${c.apiKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: body === null ? undefined : JSON.stringify(body)
+    }
+  );
+
+  const responseText = await res.text();
+
+  if (!res.ok) {
+    throw new Error(
+      `BTCPay API ${res.status}: ${responseText.slice(0, 500)}`
+    );
+  }
+
+  if (!responseText) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(responseText);
+  } catch {
+    throw new Error('INVALID_BTCPAY_RESPONSE');
+  }
+}
+
+function storePath() {
+  return `/api/v1/stores/${encodeURIComponent(getCfg().storeId)}`;
 }
 
 function satsToBtc(amountSats) {
-  const n = BigInt(amountSats);
+  let amount;
 
-  if (n <= 0n) {
+  try {
+    amount = BigInt(amountSats);
+  } catch {
     throw new Error('Invalid satoshi amount');
   }
 
-  return `${n / 100000000n}.${String(n % 100000000n).padStart(8, '0')}`;
+  if (amount <= 0n) {
+    throw new Error('Invalid satoshi amount');
+  }
+
+  return `${amount / 100000000n}.${String(
+    amount % 100000000n
+  ).padStart(8, '0')}`;
 }
 
 export async function createDepositInvoice({
@@ -80,26 +135,36 @@ export async function createDepositInvoice({
   orderId,
   redirectUrl
 }) {
-  const c = getCfg();
+  if (!userId || !orderId) {
+    throw new Error('INVALID_DEPOSIT_METADATA');
+  }
 
-  return btcpayReq('POST', `/api/v1/stores/${c.storeId}/invoices`, {
-    amount: satsToBtc(amountSats),
-    currency: 'BTC',
-    metadata: {
-      orderId,
-      userId,
-      requestedSats: String(amountSats)
-    },
-    checkout: {
-      redirectURL: redirectUrl || undefined
+  return btcpayReq(
+    'POST',
+    `${storePath()}/invoices`,
+    {
+      amount: satsToBtc(amountSats),
+      currency: 'BTC',
+      metadata: {
+        orderId,
+        userId,
+        requestedSats: String(amountSats)
+      },
+      checkout: {
+        redirectURL: redirectUrl || undefined
+      }
     }
-  });
+  );
 }
 
 export async function getInvoice(invoiceId) {
+  if (typeof invoiceId !== 'string' || !invoiceId.trim()) {
+    throw new Error('INVALID_INVOICE_ID');
+  }
+
   return btcpayReq(
     'GET',
-    `/api/v1/stores/${getCfg().storeId}/invoices/${encodeURIComponent(invoiceId)}`
+    `${storePath()}/invoices/${encodeURIComponent(invoiceId)}`
   );
 }
 
@@ -108,11 +173,19 @@ export async function createOnChainPayout({
   amountSats,
   withdrawalId
 }) {
+  if (
+    typeof destination !== 'string' ||
+    !destination.trim() ||
+    !withdrawalId
+  ) {
+    throw new Error('INVALID_PAYOUT_DATA');
+  }
+
   return btcpayReq(
     'POST',
-    `/api/v1/stores/${getCfg().storeId}/payouts`,
+    `${storePath()}/payouts`,
     {
-      destination,
+      destination: destination.trim(),
       amount: satsToBtc(amountSats),
       payoutMethodId: 'BTC-CHAIN',
       metadata: { withdrawalId }
@@ -131,23 +204,27 @@ const VBYTES = {
 export async function estimateWithdrawalFee({
   addressType = 'p2wpkh',
   fallbackFeeSats = 1500
-}) {
+} = {}) {
   const estimatedVbytes = VBYTES[addressType] || 154;
+  const fallback = Number(fallbackFeeSats);
+
+  if (!Number.isSafeInteger(fallback) || fallback <= 0) {
+    throw new Error('INVALID_FALLBACK_FEE');
+  }
 
   if (isBtcPayConfigured()) {
     try {
       const d = await btcpayReq(
         'GET',
-        `/api/v1/stores/${getCfg().storeId}/payment-methods/BTC-CHAIN/wallet/feerate`
+        `${storePath()}/payment-methods/BTC-CHAIN/wallet/feerate`
       );
 
-      if (
-        Number.isFinite(Number(d?.feeRate)) &&
-        Number(d.feeRate) > 0
-      ) {
+      const rate = Number(d?.feeRate);
+
+      if (Number.isFinite(rate) && rate > 0) {
         return {
-          networkFeeSats: Math.ceil(Number(d.feeRate) * estimatedVbytes),
-          feeRateSatVb: Number(d.feeRate),
+          networkFeeSats: Math.ceil(rate * estimatedVbytes),
+          feeRateSatVb: rate,
           estimatedVbytes,
           feeSource: 'btcpay'
         };
@@ -156,11 +233,15 @@ export async function estimateWithdrawalFee({
   }
 
   try {
-    const r = await fetch('https://mempool.space/api/v1/fees/recommended');
+    const response = await fetch(
+      'https://mempool.space/api/v1/fees/recommended'
+    );
 
-    if (r.ok) {
-      const f = await r.json();
-      const rate = Number(f?.halfHourFee || f?.fastestFee);
+    if (response.ok) {
+      const fees = await response.json();
+      const rate = Number(
+        fees?.halfHourFee || fees?.fastestFee
+      );
 
       if (Number.isFinite(rate) && rate > 0) {
         return {
@@ -174,7 +255,7 @@ export async function estimateWithdrawalFee({
   } catch {}
 
   return {
-    networkFeeSats: Number(fallbackFeeSats),
+    networkFeeSats: fallback,
     feeRateSatVb: null,
     estimatedVbytes,
     feeSource: 'system_default'
@@ -185,12 +266,25 @@ export function signFeeQuoteToken(
   payload,
   secret = process.env.JWT_SECRET
 ) {
-  return jwt.sign(payload, secret, { expiresIn: '5m' });
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('INVALID_FEE_QUOTE_PAYLOAD');
+  }
+
+  return jwt.sign(payload, getJwtSecret(secret), {
+    expiresIn: '5m',
+    algorithm: 'HS256'
+  });
 }
 
 export function verifyFeeQuoteToken(
   token,
   secret = process.env.JWT_SECRET
 ) {
-  return jwt.verify(token, secret);
+  if (typeof token !== 'string' || !token.trim()) {
+    throw new Error('INVALID_FEE_QUOTE_TOKEN');
+  }
+
+  return jwt.verify(token, getJwtSecret(secret), {
+    algorithms: ['HS256']
+  });
 }
