@@ -1,3 +1,4 @@
+
 import pg from 'pg';
 import dotenv from 'dotenv';
 
@@ -8,8 +9,12 @@ const { Pool, types } = pg;
 // Keep PostgreSQL BIGINT values as strings.
 types.setTypeParser(20, (value) => value);
 
+if (!process.env.DATABASE_URL) {
+  throw new Error('DATABASE_URL environment variable is required');
+}
+
 const ssl = process.env.DB_SSL === 'true'
-  ? { rejectUnauthorized: false }
+  ? { rejectUnauthorized: true }
   : false;
 
 export const pool = new Pool({
@@ -20,22 +25,27 @@ export const pool = new Pool({
   connectionTimeoutMillis: 10000
 });
 
-pool.on('error', (err) =>
-  console.error('Unexpected PostgreSQL pool error:', err.message)
-);
+pool.on('error', (err) => {
+  console.error('Unexpected PostgreSQL pool error:', err.message);
+});
 
 export async function withTransaction(fn) {
   const client = await pool.connect();
 
   try {
     await client.query('BEGIN');
-    const out = await fn(client);
+
+    const result = await fn(client);
+
     await client.query('COMMIT');
-    return out;
+
+    return result;
   } catch (err) {
     try {
       await client.query('ROLLBACK');
-    } catch {}
+    } catch (rollbackError) {
+      console.error('Transaction rollback failed:', rollbackError.message);
+    }
 
     throw err;
   } finally {
@@ -47,3 +57,4 @@ export async function checkDbHealth() {
   const { rows } = await pool.query('SELECT 1 AS ok');
   return rows[0]?.ok === 1;
 }
+
