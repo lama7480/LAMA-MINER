@@ -1,0 +1,77 @@
+const SATOSHIS_PER_BTC = 100_000_000;
+
+export function btcToSatoshis(btc) {
+  if (
+    typeof btc !== 'number' ||
+    !Number.isFinite(btc) ||
+    btc < 0
+  ) {
+    throw new TypeError('Invalid BTC amount');
+  }
+
+  const satoshis = btc * SATOSHIS_PER_BTC;
+
+  if (!Number.isSafeInteger(satoshis)) {
+    throw new RangeError('BTC amount exceeds safe satoshi range');
+  }
+
+  return satoshis;
+}
+
+export function satoshisToBtc(satoshis) {
+  if (
+    !Number.isSafeInteger(satoshis) ||
+    satoshis < 0
+  ) {
+    throw new TypeError('Invalid satoshi amount');
+  }
+
+  return satoshis / SATOSHIS_PER_BTC;
+}
+
+export function addSatoshis(...amounts) {
+  if (
+    amounts.length === 0 ||
+    amounts.some(
+      amount =>
+        !Number.isSafeInteger(amount) || amount < 0
+    )
+  ) {
+    throw new TypeError('Invalid satoshi amounts');
+  }
+
+  const total = amounts.reduce(
+    (sum, amount) => sum + amount,
+    0
+  );
+
+  if (!Number.isSafeInteger(total)) {
+    throw new RangeError('Total exceeds safe integer range');
+  }
+
+  return total;
+}
+
+export function subtractSatoshis(balance, amount) {
+  if (
+    !Number.isSafeInteger(balance) ||
+    !Number.isSafeInteger(amount) ||
+    balance < 0 ||
+    amount < 0
+  ) {
+    throw new TypeError('Invalid satoshi amount');
+  }
+
+  if (amount > balance) {
+    throw new RangeError('Insufficient balance');
+  }
+
+  return balance - amount;
+}
+
+export default {
+  btcToSatoshis,
+  satoshisToBtc,
+  addSatoshis,
+  subtractSatoshis
+};
