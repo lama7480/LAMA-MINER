@@ -1,48 +1,50 @@
 import dotenv from 'dotenv';
-import app from './app.js';
-import { checkDbHealth, pool, withTransaction } from './config/db.js';
-import { runMigrations } from './config/migrate.js';
-import { cleanupExpiredAdSessions } from './routes/ads.routes.js';
-
 dotenv.config();
 
+import app from './app.js';
+import { checkDbHealth, pool, withTransaction } from './config/db.js';
+import { cleanupExpiredAdSessions } from './routes/ads.routes.js';
+
 for (const key of ['DATABASE_URL', 'JWT_SECRET', 'JWT_REFRESH_SECRET']) {
-  if (!process.env[key]) {
-    console.error(`Missing required environment variable: ${key}`);
-    process.exit(1);
-  }
+  if (!process.env[key]) throw new Error(`Missing environment variable: ${key}`);
 }
 
-const PORT = Number(process.env.PORT || 4000);
+const port = Number(process.env.PORT || 4000);
 
-async function start() {
-  if (!(await checkDbHealth())) {
-    throw new Error('Database health check failed');
-  }
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error('Invalid PORT');
+}
 
-  await runMigrations();
+if (!(await checkDbHealth())) {
+  throw new Error('Database health check failed');
+}
 
-  const timer = setInterval(() => {
-    withTransaction((c) => cleanupExpiredAdSessions(c)).catch(() => {});
-  }, 60_000);
+const timer = setInterval(
+  () => withTransaction(cleanupExpiredAdSessions)
+    .catch(e => console.error('Cleanup failed:', e.message)),
+  60000
+);
 
-  const server = app.listen(PORT, () => {
-    console.log(`LAMA MINER API running on port ${PORT}`);
+timer.unref();
+
+const server = app.listen(port, () =>
+  console.log(`LAMA MINER listening on ${port}`)
+);
+
+let closing = false;
+
+async function shutdown() {
+  if (closing) return;
+  closing = true;
+  clearInterval(timer);
+
+  server.close(async () => {
+    await pool.end();
+    process.exit(0);
   });
 
-  const shutdown = () => {
-    clearInterval(timer);
-    server.close(async () => {
-      await pool.end();
-      process.exit(0);
-    });
-  };
-
-  process.on('SIGTERM', shutdown);
-  process.on('SIGINT', shutdown);
+  setTimeout(() => process.exit(1), 10000).unref();
 }
 
-start().catch((err) => {
-  console.error('Startup failed:', err);
-  process.exit(1);
-});
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
