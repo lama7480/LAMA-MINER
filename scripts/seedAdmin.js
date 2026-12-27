@@ -8,16 +8,38 @@ async function seedAdmin() {
     const password = process.env.ADMIN_PASSWORD;
 
     if (!password || password.length < 12) {
-      throw new Error('Set ADMIN_PASSWORD (minimum 12 characters).');
+      throw new Error(
+        'ADMIN_PASSWORD must contain at least 12 characters.'
+      );
     }
 
-    const username = process.env.ADMIN_USERNAME || 'lamaminer_admin';
+    const username = (
+      process.env.ADMIN_USERNAME || 'lamaminer_admin'
+    ).trim();
+
     const email = (
       process.env.ADMIN_EMAIL || 'admin@lamaminer.com'
     ).trim().toLowerCase();
 
-    if (!email || !username) {
-      throw new Error('ADMIN_EMAIL and ADMIN_USERNAME are required.');
+    // Username validation
+    if (
+      username.length < 3 ||
+      username.length > 30 ||
+      !/^[a-zA-Z0-9_]+$/.test(username)
+    ) {
+      throw new Error(
+        'Username must be 3-30 characters and contain only letters, numbers, and underscores.'
+      );
+    }
+
+    // Email validation
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (
+      email.length > 254 ||
+      !emailRegex.test(email)
+    ) {
+      throw new Error('A valid ADMIN_EMAIL address is required.');
     }
 
     const hash = await bcrypt.hash(password, 12);
@@ -46,10 +68,21 @@ async function seedAdmin() {
 
     console.log('Admin seeded successfully.');
   } catch (error) {
-    console.error('Admin seeding failed:', error.message);
+    console.error(
+      'Admin seeding failed:',
+      error.message || error
+    );
     process.exitCode = 1;
   } finally {
-    await pool.end();
+    try {
+      await pool.end();
+    } catch (closeError) {
+      console.error(
+        'Database connection closing failed:',
+        closeError.message || closeError
+      );
+      process.exitCode = 1;
+    }
   }
 }
 
