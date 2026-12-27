@@ -1,17 +1,86 @@
-import fs from 'fs/promises';
-import path from 'path';
+
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import dotenv from 'dotenv';
 import { pool } from '../src/config/db.js';
+
 dotenv.config();
 
 async function runBackup() {
-  const tables = ['system_settings','platform_pool_state','country_rules','users','user_wallets','ads','ad_views','tasks','task_submissions','social_ad_campaigns','media_items','referral_commissions','btc_deposits','withdrawals','ledger_entries','platform_revenue_ledger','admin_audit_logs'];
-  const snapshot = { exportedAt: new Date().toISOString(), tables: {} };
-  for (const t of tables) snapshot.tables[t] = (await pool.query(`SELECT * FROM ${t}`)).rows;
-  await fs.mkdir(path.resolve('backups'), { recursive: true });
-  const file = path.resolve('backups', `lama-miner-backup-${Date.now()}.json`);
-  await fs.writeFile(file, JSON.stringify(snapshot, null, 2), 'utf8');
-  console.log(`Backup saved: ${file}`);
-  await pool.end();
+  let client;
+
+  try {
+    client = await pool.connect();
+
+    await client.query(
+      'BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'
+    );
+
+    const { rows: tables } = await client.query(`
+      SELECT tablename
+      FROM pg_tables
+      WHERE schemaname = 'public'
+      ORDER BY tablename
+    `);
+
+    const snapshot = {
+      exportedAt: new Date().toISOString(),
+      schema: 'public',
+      tables: {}
+    };
+
+    for (const { tablename } of tables) {
+      const safeName = tablename.replace(/"/g, '""');
+
+      const { rows } = await client.query(
+        `SELECT * FROM public."${safeName}"`
+      );
+
+      snapshot.tables[tablename] = rows;
+    }
+
+    await client.query('COMMIT');
+
+    const backupDir = path.resolve('backups');
+    await fs.mkdir(backupDir, { recursive: true });
+
+    const filename =
+      `lama-miner-backup-${Date.now()}.json`;
+
+    const file = path.join(backupDir, filename);
+    const temporaryFile = `${file}.tmp`;
+
+    await fs.writeFile(
+      temporaryFile,
+      JSON.stringify(snapshot, null, 2),
+      { encoding: 'utf8', mode: 0o600 }
+    );
+
+    await fs.rename(temporaryFile, file);
+
+    console.log(`Backup saved: ${file}`);
+    console.log(`Tables exported: ${tables.length}`);
+  } catch (error) {
+    if (client) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Transaction may already be closed.
+      }
+    }
+
+    console.error('Backup failed:', error.message);
+    process.exitCode = 1;
+  } finally {
+    client?.release();
+
+    try {
+      await pool.end();
+    } catch (error) {
+      console.error('Database pool shutdown failed:', error.message);
+      process.exitCode = 1;
+    }
+  }
 }
-runBackup().catch((e) => { console.error(e); process.exit(1); });
+
+runBackup();
