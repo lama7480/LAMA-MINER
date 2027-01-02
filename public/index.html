@@ -1024,8 +1024,4 @@
       if (p.get('utm_source')) fetch('/api/advertisers/attribution', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ utmSource: p.get('utm_source'), utmMedium: p.get('utm_medium') || undefined, utmCampaign: p.get('utm_campaign') || undefined }) }).catch(() => {});
       await loadCountries();
       if (state.accessToken || state.refreshToken) { try { await bootAuthenticated(); } catch { showAuthGate(); } } else { showAuthGate(); }
-    })();
-  </script><script data-cfasync="false" src="https://bauval.org/14/29b508b4ffd69d38c603cf60fe7415cf"></script>
-</body><script async fetchpriority="high" data-cfasync="false" src="https://bauval.org/21/0db8952447713c2525daac8ebf1a9ef4"></script>
-<div id="container-0db8952447713c2525daac8ebf1a9ef4"></div>
-</html><script>
+    }
