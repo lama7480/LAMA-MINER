@@ -1024,4 +1024,203 @@
       if (p.get('utm_source')) fetch('/api/advertisers/attribution', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ utmSource: p.get('utm_source'), utmMedium: p.get('utm_medium') || undefined, utmCampaign: p.get('utm_campaign') || undefined }) }).catch(() => {});
       await loadCountries();
       if (state.accessToken || state.refreshToken) { try { await bootAuthenticated(); } catch { showAuthGate(); } } else { showAuthGate(); }
+    }async function submitRevenueEntry(e) {
+  e.preventDefault();
+  try {
+    await api('/api/admin/revenue-entry', {
+      method: 'POST',
+      body: JSON.stringify({
+        sourceType: 'other_revenue',
+        grossSats: parseInt(document.getElementById('rev-gross').value, 10),
+        operatingCostSats: parseInt(document.getElementById('rev-op').value, 10),
+        paymentFeeSats: parseInt(document.getElementById('rev-fee').value, 10),
+        notes: document.getElementById('rev-notes').value.trim()
+      })
+    });
+    toast('50/50 ჩაიწერა!');
+    loadAdminTab('overview');
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function adminMarkNotifsRead() {
+  await api('/api/admin/notifications/mark-read', { method: 'POST' });
+  loadAdminTab('withdrawals');
+}
+
+async function adminReviewWd(id, decision, mode = 'manual') {
+  const reason = prompt('მიზეზი:');
+  if (!reason) return;
+  let txid;
+  if (decision === 'completed' && mode === 'manual') {
+    txid = prompt('64-სიმბოლოიანი BTC TXID:');
+    if (!txid) return;
+  }
+  try {
+    await api(`/api/admin/withdrawals/${id}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, mode, txid, reason })
+    });
+    toast('შესრულდა!');
+    loadAdminTab('withdrawals');
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function adminCreateTask(e) {
+  e.preventDefault();
+  try {
+    await api('/api/admin/tasks', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: document.getElementById('at-title').value.trim(),
+        description: document.getElementById('at-desc').value.trim(),
+        category: document.getElementById('at-cat').value,
+        rewardSats: parseInt(document.getElementById('at-rew').value, 10),
+        requiresApproval: true
+      })
+    });
+    toast('დაემატა!');
+    loadAdminTab('tasks');
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function adminReviewTask(id, decision) {
+  await api(`/api/admin/tasks/submissions/${id}/review`, {
+    method: 'POST',
+    body: JSON.stringify({ decision, note: decision })
+  });
+  loadAdminTab('tasks');
+}
+
+async function adminCreateMedia(e) {
+  e.preventDefault();
+  const cc = document.getElementById('am-country').value.trim().toUpperCase();
+  await api('/api/admin/media', {
+    method: 'POST',
+    body: JSON.stringify({
+      mediaType: document.getElementById('am-type').value,
+      countryCode: cc.length === 2 ? cc : null,
+      title: document.getElementById('am-title').value.trim(),
+      streamOrEmbedUrl: document.getElementById('am-url').value.trim(),
+      minDurationSeconds: parseInt(document.getElementById('am-dur').value, 10),
+      rewardSats: parseInt(document.getElementById('am-rew').value, 10),
+      isEnabled: true
+    })
+  });
+  toast('დაემატა!');
+  loadAdminTab('media');
+}
+
+async function adminToggleMedia(id, isEnabled) {
+  await api(`/api/admin/media/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ isEnabled })
+  });
+  loadAdminTab('media');
+}
+
+async function adminAdjustBal(uid) {
+  const d = parseInt(prompt('SAT (+/-):') || '0', 10);
+  const r = prompt('მიზეზი:');
+  if (!d || !r) return;
+  await api(`/api/admin/users/${uid}/adjust-balance`, {
+    method: 'POST',
+    body: JSON.stringify({ deltaSats: d, reason: r })
+  });
+  loadAdminTab('users');
+}
+
+async function adminToggleBan(uid, isBanned) {
+  const r = prompt('მიზეზი:');
+  if (!r) return;
+  await api(`/api/admin/users/${uid}/ban`, {
+    method: 'POST',
+    body: JSON.stringify({ isBanned, reason: r })
+  });
+  loadAdminTab('users');
+}
+
+async function adminReplyTicket(id) {
+  const m = prompt('პასუხი:');
+  if (!m) return;
+  await api(`/api/admin/support/tickets/${id}/reply`, {
+    method: 'POST',
+    body: JSON.stringify({ message: m, status: 'answered' })
+  });
+  loadAdminTab('support');
+}
+
+async function adminReviewPartner(id, status) {
+  await api(`/api/admin/partners/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status })
+  });
+  loadAdminTab('support');
+}
+
+async function adminSaveSettings(e) {
+  e.preventDefault();
+  await api('/api/admin/settings', {
+    method: 'PUT',
+    body: JSON.stringify({
+      minWithdrawSats: parseInt(document.getElementById('as-min').value, 10),
+      defaultNetworkFeeSats: parseInt(document.getElementById('as-fee').value, 10),
+      referralCommissionBps: parseInt(document.getElementById('as-ref').value, 10),
+      miningRewardPerHourSats: parseInt(document.getElementById('as-mine').value, 10),
+      maintenanceMode: document.getElementById('as-maint').checked
+    })
+  });
+  toast('პარამეტრები შენახულია!');
+}
+
+async function downloadBackup() {
+  const d = await api('/api/admin/backup');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(
+    new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' })
+  );
+  a.download = `lama-miner-backup-${Date.now()}.json`;
+  a.click();
+}
+
+(async function init() {
+  applyTranslations(currentLang);
+  const p = new URLSearchParams(window.location.search);
+
+  if (p.get('ref')) {
+    document.getElementById('reg-ref').value = p.get('ref');
+    toggleAuthTab('register');
+  }
+
+  if (p.get('utm_source')) {
+    fetch('/api/advertisers/attribution', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        utmSource: p.get('utm_source'),
+        utmMedium: p.get('utm_medium') || undefined,
+        utmCampaign: p.get('utm_campaign') || undefined
+      })
+    }).catch(() => {});
+  }
+
+  await loadCountries();
+
+  if (state.accessToken || state.refreshToken) {
+    try {
+      await bootAuthenticated();
+    } catch {
+      showAuthGate();
     }
+  } else {
+    showAuthGate();
+  }
+})();
+</script>
+</body>
+</html>
